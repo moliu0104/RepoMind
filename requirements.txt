@@ -1,0 +1,6 @@
+anthropic
+openai
+requests
+chromadb
+sentence-transformers
+python-dotenv
