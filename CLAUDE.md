@@ -4,11 +4,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-**repomind** — a RAG-powered CLI that fetches any public GitHub repo via the API (no `git clone`), embeds the files locally, and lets you ask natural language questions answered with file:line citations.
+**repomind v2** — a RAG-powered CLI that fetches any public GitHub repo via the API (no `git clone`), embeds the files locally, and lets you ask natural language questions answered with file:line citations.
 
 ```
-python repomind.py https://github.com/owner/repo
-python repomind.py https://github.com/owner/repo.git  # .git suffix is stripped automatically
+repomind                                        # interactive — prompts for URL
+repomind (then) repo > https://github.com/owner/repo
+repomind (then) repo > https://github.com/owner/repo.git  # .git suffix stripped automatically
 ```
 
 ## Setup
@@ -16,27 +17,22 @@ python repomind.py https://github.com/owner/repo.git  # .git suffix is stripped 
 ```bash
 conda activate repomind
 pip install -r requirements.txt
+pip install -e .         # registers the `repomind` CLI command
 ```
 
-Copy `.env` and fill in at least one key:
-```
-ANTHROPIC_API_KEY=sk-ant-...
-OPENAI_API_KEY=sk-proj-...
-```
-
-Provider is auto-detected: `ANTHROPIC_API_KEY` takes precedence over `OPENAI_API_KEY`.
+No `.env` needed — API key is entered once via the setup wizard and stored in `~/.repomind/config.json`.
 
 ## Running
 
 ```bash
-python repomind.py https://github.com/expressjs/express
+repomind
 ```
 
-The CLI fetches, chunks, embeds, then drops into a chat loop. Type `exit`, `quit`, or `q` to leave. The ChromaDB collection is automatically deleted on exit (including crashes and Ctrl+C).
+On first run, a setup wizard asks for provider, model, API key, and whether to enable extended thinking. Config is saved to `~/.repomind/config.json` and never deleted.
 
 ## Architecture
 
-The pipeline is a straight sequence of plain functions — no classes, no async:
+### Pipeline (unchanged from v1 — do not touch these files)
 
 ```
 fetch_repo() → chunk_files() → embed_and_store() → chat()
@@ -50,23 +46,54 @@ fetch_repo() → chunk_files() → embed_and_store() → chat()
 | `repomind/embed.py` | Embeds chunks with `all-MiniLM-L6-v2`, upserts into ChromaDB |
 | `repomind/retrieve.py` | Embeds the query, returns top-k chunks from ChromaDB |
 | `repomind/chat.py` | REPL loop — retrieves context, builds prompt, calls LLM, maintains last-6-turn history |
-| `repomind.py` | Entry point only — wires the pipeline together |
 
-**ChromaDB collections** are written to `~/.repomind/{owner}-{repo}/` and deleted via `shutil.rmtree` in a `try/finally` block in `repomind.py` when the session ends.
+### v2 layer (new files — these wrap the pipeline)
 
-**The embedding model is loaded fresh on every `embed_and_store()` and `retrieve()` call** — a known inefficiency if you extend this.
+| Module | Responsibility |
+|---|---|
+| `repomind/main.py` | Entry point — outer `repo >` loop, URL handling, slash command dispatch, cleanup |
+| `repomind/config.py` | `load_config()`, `save_config()`, `run_setup_wizard()` — reads/writes `~/.repomind/config.json` |
+| `repomind/session.py` | Session state — `make_entry()`, `show_repo_picker()` with questionary arrow-key menu |
+| `repomind/ui.py` | Shared `Console`, theme, helper print functions |
+| `pyproject.toml` | Declares `repomind` CLI entry point → `repomind.main:main` |
 
-## Chat UI (rich)
+## Slash commands
 
-- Uses `rich` for all terminal output (`Console`, `Markdown`, `Rule`)
-- **Claude**: streams responses via `client.messages.stream()` with extended thinking enabled (`budget_tokens=10000`). Thinking blocks stream in real-time (dim), then the full answer renders as `Markdown`.
-- **OpenAI**: non-streaming, answer rendered as `Markdown` after the full response.
-- Session header shows `owner/repo` + provider label between two `Rule` separators.
-- A `Rule` separator is printed after each turn.
+Available at both `repo >` prompt and inside a chat session:
 
-## Key constraints (from PRD)
+| Command | Action |
+|---|---|
+| `/help` | List all commands |
+| `/setup` | Re-run full setup wizard |
+| `/config` | Interactive settings panel — toggle extended thinking, view masked key |
+| `/repo` | Arrow-key picker to switch between repos indexed this session (instant, no re-fetch) |
+| `/clear` | Clear terminal |
+| `exit` | Inside chat → back to `repo >`; at `repo >` → quit |
+
+## Config — ~/.repomind/config.json
+
+Stores: `provider`, `model`, `api_key`, `extended_thinking` (bool). **Never deleted.**
+
+## Extended thinking
+
+Controlled by the `REPOMIND_THINKING` env var (`1`/`0`) set from config at startup.
+- On: `thinking={"type": "enabled", "budget_tokens": 10000}`, `max_tokens=16000`
+- Off: no `thinking` param, `max_tokens=8192`
+
+Toggle via `/config` without restarting.
+
+## Data lifecycle
+
+| Data | Location | Deleted when |
+|---|---|---|
+| `config.json` | `~/.repomind/config.json` | Never |
+| ChromaDB collections | `~/.repomind/{owner}-{repo}/` | Program exits (try/finally) |
+| Session list | Memory only | Program exits |
+
+## Key constraints
 
 - No async — everything is synchronous
 - No local index caching / re-index diffing
 - GitHub fetching only — no `git clone`, no private repos
 - Files filtered at fetch time: skips `node_modules`, `.git`, `dist`, lock files, binaries, files > 100 KB; caps at 500 files sorted by size ASC
+- `TQDM_DISABLE=1` suppresses sentence-transformers progress bars

@@ -3,16 +3,17 @@
 A RAG-powered CLI that lets you ask natural language questions about any public GitHub repo — with file path citations in every answer.
 
 ```
-$ python repomind.py https://github.com/expressjs/express
-Fetching expressjs/express... 212 files
-Chunking... 548 chunks
-Embedding... done
+$ repomind
 
-──────────────────────────────────────────
-  expressjs/express  claude
-──────────────────────────────────────────
+  repomind v2.0  |  Anthropic  |  claude-sonnet-4-6
+  Type /help for commands.
 
-> How is routing implemented?
+repo > https://github.com/expressjs/express
+  Fetched 212 files
+  Chunked into 548 chunks
+  Embedding done
+
+[expressjs/express] > How is routing implemented?
 
 ── ◆ thinking ────────────────────────────
 The user is asking about routing internals...
@@ -23,6 +24,12 @@ stack defined in `lib/router/layer.js`. The `Router` matches paths and
 delegates to `Route` instances in `lib/router/index.js`...
 
 ──────────────────────────────────────────
+
+[expressjs/express] > exit
+
+repo > /repo        ← switch to another indexed repo instantly
+repo > exit
+  1 collection deleted.
 ```
 
 ## Demo
@@ -35,9 +42,9 @@ delegates to `Route` instances in `lib/router/index.js`...
 2. **Chunk** — splits files into ~400-token chunks with overlap
 3. **Embed** — encodes chunks locally with `all-MiniLM-L6-v2` and stores in ChromaDB
 4. **Chat** — on each question, retrieves the top relevant chunks and sends them as context to the LLM
-5. **Cleanup** — ChromaDB collection is deleted automatically when the session ends
+5. **Cleanup** — all ChromaDB collections deleted automatically when the session ends
 
-Claude responses use **extended thinking** — the reasoning process streams live in the terminal before the final answer.
+Claude responses optionally use **extended thinking** — the reasoning process streams live in the terminal before the final answer. Toggle it anytime with `/config`.
 
 ## Setup
 
@@ -48,52 +55,53 @@ cd RepoMind
 conda create -n repomind python -y
 conda activate repomind
 pip install -r requirements.txt
+pip install -e .
 ```
 
-**2. Add your API key**
-
-Copy `.env.example` to `.env` and fill in at least one key:
-```
-ANTHROPIC_API_KEY=sk-ant-...
-OPENAI_API_KEY=sk-proj-...
-```
-
-If both are set, Claude is used. If only OpenAI is set, `gpt-4o` is used.
-
-Optionally set `GITHUB_TOKEN` to raise the GitHub API rate limit from 60 to 5,000 requests/hr.
-
-## Usage
-
-**Local**
+**2. Run**
 ```bash
-conda activate repomind
-python repomind.py https://github.com/owner/repo
-python repomind.py https://github.com/owner/repo.git  # .git suffix works too
+repomind
 ```
 
-**Docker**
+On first launch, a setup wizard walks you through:
+- Provider (Anthropic / OpenAI / MiniMax / Ollama)
+- Model (arrow-key select)
+- API key (hidden input)
+- Extended thinking on/off (Anthropic only)
+
+Config is saved to `~/.repomind/config.json`. Run `/setup` anytime to change it.
+
+## Commands
+
+| Command | Description |
+|---|---|
+| `/help` | List all commands |
+| `/setup` | Re-run the setup wizard |
+| `/config` | Toggle extended thinking and view current settings |
+| `/repo` | Arrow-key picker — switch between repos indexed this session |
+| `/clear` | Clear the terminal |
+| `exit` | Inside chat → back to `repo >`; at `repo >` → quit |
+
+## Docker
+
 ```bash
-# Build (embedding model is baked in — ~90MB extra, no network needed at runtime)
+# Build (embedding model baked in — no network needed at runtime)
 docker build -t repomind .
 
 # Run with Claude
-docker run -it -e ANTHROPIC_API_KEY=sk-ant-... repomind https://github.com/owner/repo
+docker run -it -e ANTHROPIC_API_KEY=sk-ant-... repomind
 
 # Run with OpenAI
-docker run -it -e OPENAI_API_KEY=sk-proj-... repomind https://github.com/owner/repo
-
-# Optional: raise GitHub API rate limit
-docker run -it -e ANTHROPIC_API_KEY=sk-ant-... -e GITHUB_TOKEN=ghp_... repomind https://github.com/owner/repo
+docker run -it -e OPENAI_API_KEY=sk-proj-... repomind
 ```
-
-Type `exit`, `quit`, or `q` to end the session.
 
 ## Stack
 
 | Component | Library |
 |---|---|
 | Embeddings | `sentence-transformers` — `all-MiniLM-L6-v2` (local, free) |
-| Vector DB | ChromaDB (local, persisted at `~/.repomind/`) |
-| LLM | Anthropic Claude (`claude-sonnet-4-6`) or OpenAI (`gpt-4o`) |
+| Vector DB | ChromaDB (local, auto-deleted on exit) |
+| LLM | Anthropic Claude or OpenAI (configured via wizard) |
 | Terminal UI | `rich` — Markdown rendering, live thinking stream |
+| Menus | `questionary` — arrow-key selection throughout |
 | GitHub | Trees API + `raw.githubusercontent.com` |

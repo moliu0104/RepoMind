@@ -14,14 +14,18 @@ console = Console()
 def _ask_claude(client, system, history):
     text = ""
     in_thinking = False
+    thinking_on = os.getenv("REPOMIND_THINKING", "1") == "1"
 
-    with client.messages.stream(
+    stream_kwargs = dict(
         model="claude-sonnet-4-6",
-        max_tokens=16000,
-        thinking={"type": "enabled", "budget_tokens": 10000},
+        max_tokens=16000 if thinking_on else 8192,
         system=system,
         messages=history[-6:],
-    ) as stream:
+    )
+    if thinking_on:
+        stream_kwargs["thinking"] = {"type": "enabled", "budget_tokens": 10000}
+
+    with client.messages.stream(**stream_kwargs) as stream:
         for event in stream:
             if event.type == "content_block_start":
                 if event.content_block.type == "thinking":
@@ -95,6 +99,16 @@ def chat(collection, owner, repo, provider=None):
         if user_msg.lower() in {"exit", "quit", "q"}:
             break
         if not user_msg:
+            continue
+
+        if user_msg.startswith("/"):
+            cmd = user_msg.lower()
+            if cmd == "/clear":
+                import os as _os; _os.system("clear")
+            elif cmd == "/repo":
+                return cmd
+            else:
+                console.print(f"[dim]  Use /repo to change repos, or exit to go back.[/dim]")
             continue
 
         console.print()
