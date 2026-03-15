@@ -8,6 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```
 python repomind.py https://github.com/owner/repo
+python repomind.py https://github.com/owner/repo.git  # .git suffix is stripped automatically
 ```
 
 ## Setup
@@ -31,7 +32,7 @@ Provider is auto-detected: `ANTHROPIC_API_KEY` takes precedence over `OPENAI_API
 python repomind.py https://github.com/expressjs/express
 ```
 
-The CLI fetches, chunks, embeds, then drops into a chat loop. Type `exit`, `quit`, or `q` to leave.
+The CLI fetches, chunks, embeds, then drops into a chat loop. Type `exit`, `quit`, or `q` to leave. The ChromaDB collection is automatically deleted on exit (including crashes and Ctrl+C).
 
 ## Architecture
 
@@ -51,9 +52,17 @@ fetch_repo() → chunk_files() → embed_and_store() → chat()
 | `repomind/chat.py` | REPL loop — retrieves context, builds prompt, calls LLM, maintains last-6-turn history |
 | `repomind.py` | Entry point only — wires the pipeline together |
 
-**ChromaDB collections** are persisted at `~/.repomind/{owner}-{repo}/` and re-used across runs via `upsert`.
+**ChromaDB collections** are written to `~/.repomind/{owner}-{repo}/` and deleted via `shutil.rmtree` in a `try/finally` block in `repomind.py` when the session ends.
 
 **The embedding model is loaded fresh on every `embed_and_store()` and `retrieve()` call** — a known inefficiency if you extend this.
+
+## Chat UI (rich)
+
+- Uses `rich` for all terminal output (`Console`, `Markdown`, `Rule`)
+- **Claude**: streams responses via `client.messages.stream()` with extended thinking enabled (`budget_tokens=10000`). Thinking blocks stream in real-time (dim), then the full answer renders as `Markdown`.
+- **OpenAI**: non-streaming, answer rendered as `Markdown` after the full response.
+- Session header shows `owner/repo` + provider label between two `Rule` separators.
+- A `Rule` separator is printed after each turn.
 
 ## Key constraints (from PRD)
 

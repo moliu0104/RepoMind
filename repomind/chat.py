@@ -1,17 +1,47 @@
 import os
 import anthropic
 import openai
+from rich.console import Console
+from rich.markdown import Markdown
+from rich.rule import Rule
+from rich.text import Text
 from repomind.retrieve import retrieve
 
 
+console = Console()
+
+
 def _ask_claude(client, system, history):
-    response = client.messages.create(
+    text = ""
+    in_thinking = False
+
+    with client.messages.stream(
         model="claude-sonnet-4-6",
-        max_tokens=1024,
+        max_tokens=16000,
+        thinking={"type": "enabled", "budget_tokens": 10000},
         system=system,
         messages=history[-6:],
-    )
-    return response.content[0].text
+    ) as stream:
+        for event in stream:
+            if event.type == "content_block_start":
+                if event.content_block.type == "thinking":
+                    in_thinking = True
+                    console.print(Rule(Text("◆ thinking", style="dim italic"), style="dim", align="left"))
+                elif event.content_block.type == "text":
+                    in_thinking = False
+            elif event.type == "content_block_delta":
+                if event.delta.type == "thinking_delta":
+                    print(event.delta.thinking, end="", flush=True)
+                elif event.delta.type == "text_delta":
+                    text += event.delta.text
+            elif event.type == "content_block_stop":
+                if in_thinking:
+                    print()
+                    console.print(Rule(style="dim"))
+                    console.print()
+
+    console.print(Markdown(text))
+    return text
 
 
 def _ask_openai(client, system, history):
@@ -40,27 +70,34 @@ def chat(collection, owner, repo, provider=None):
     if provider == "claude":
         client = anthropic.Anthropic()
         ask = lambda history: _ask_claude(client, system, history)
-        label = "Claude"
+        label = "claude"
     else:
         client = openai.OpenAI()
         ask = lambda history: _ask_openai(client, system, history)
-        label = "OpenAI"
+        label = "openai"
 
     system = f"Answer questions about {owner}/{repo}. Always cite file paths."
     history = []
 
-    print(f"\n[{owner}/{repo}] Ready ({label}). Type 'exit' to quit.\n")
+    console.print()
+    console.print(Rule(style="bright_black"))
+    console.print(f"  [bold]{owner}[/bold][bright_black]/[/bright_black][bold]{repo}[/bold]  [dim]{label}[/dim]")
+    console.print(Rule(style="bright_black"))
+    console.print()
+
     while True:
         try:
-            user_msg = input(f"[{owner}/{repo}] > ").strip()
+            user_msg = console.input("[bold bright_black]>[/bold bright_black] ").strip()
         except (KeyboardInterrupt, EOFError):
-            print()
+            console.print()
             break
 
         if user_msg.lower() in {"exit", "quit", "q"}:
             break
         if not user_msg:
             continue
+
+        console.print()
 
         hits = retrieve(user_msg, collection)
         context = "\n---\n".join(f"# {h['path']}\n{h['chunk']}" for h in hits)
@@ -69,4 +106,9 @@ def chat(collection, owner, repo, provider=None):
         history.append({"role": "user", "content": prompt})
         answer = ask(history)
         history.append({"role": "assistant", "content": answer})
-        print(f"\n{answer}\n")
+        if provider != "claude":
+            console.print(Markdown(answer))
+
+        console.print()
+        console.print(Rule(style="bright_black"))
+        console.print()
